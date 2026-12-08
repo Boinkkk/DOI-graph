@@ -11,11 +11,11 @@ Aplikasi web full-stack terintegrasi dengan 3 halaman utama:
 docker compose up -d --build
 ```
 
-Aplikasi gabungan (backend FastAPI + frontend terkompilasi) berjalan di port **8083** (`http://localhost:8083`). Untuk mengubah port host sesuai urutan mahasiswa, ubah bagian `ports` di [docker-compose.yml](docker-compose.yml):
+Aplikasi gabungan (backend FastAPI + frontend terkompilasi) berjalan di port **9033** (`http://localhost:9033`). Untuk mengubah port host sesuai urutan mahasiswa, ubah bagian `ports` di [docker-compose.yml](docker-compose.yml):
 
 ```yaml
 ports:
-  - "8083:5000"
+  - "9033:5000"
 ```
 
 ## Menjalankan Lokal Tanpa Docker
