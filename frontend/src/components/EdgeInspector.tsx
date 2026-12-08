@@ -1,9 +1,10 @@
 import React from 'react';
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, ArrowLeftRight, X } from 'lucide-react';
 import type { GraphEdge, PaperNode } from '../types/graph';
 
 interface EdgeInspectorProps {
   edge: GraphEdge;
+  directed?: boolean;
   nodes: PaperNode[];
   onClose: () => void;
   onSelectNode: (node: PaperNode) => void;
@@ -11,6 +12,7 @@ interface EdgeInspectorProps {
 
 export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   edge,
+  directed = true,
   nodes,
   onClose,
   onSelectNode,
@@ -21,9 +23,16 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   return (
     <div className="absolute bottom-4 right-4 z-30 w-96 max-w-[calc(100vw-2rem)] rounded-xl bg-slate-900/95 backdrop-blur border border-slate-700 shadow-2xl p-3.5 space-y-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
-          Relasi Sitasi (A → B)
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
+            {directed ? 'Relasi Sitasi (A → B)' : 'Relasi Berbobot (A ↔ B)'}
+          </span>
+          {(edge.weight ?? 1) > 1 || !directed ? (
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono text-[10px]">
+              Bobot: {edge.weight ?? 1}
+            </span>
+          ) : null}
+        </div>
         <button
           type="button"
           onClick={onClose}
@@ -41,7 +50,8 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
           className="w-full text-left p-2 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500/50 transition-colors"
         >
           <div className="text-[10px] text-sky-400 font-semibold uppercase">
-            Pengutip (Citing Paper) {sourceNode ? `· Rank #${sourceNode.rank}` : ''}
+            {directed ? 'Pengutip (Citing)' : 'Node A'}{' '}
+            {sourceNode ? `· Rank #${sourceNode.rank}` : ''}
           </div>
           <div className="font-medium text-slate-100 line-clamp-2 mt-0.5">
             {sourceNode?.title ?? edge.source}
@@ -50,8 +60,17 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
         </button>
 
         <div className="flex items-center justify-center text-slate-400 gap-1 text-[11px]">
-          <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
-          <span>mengutip</span>
+          {directed ? (
+            <>
+              <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
+              <span>mengutip</span>
+            </>
+          ) : (
+            <>
+              <ArrowLeftRight className="w-3.5 h-3.5 text-amber-400" />
+              <span>terhubung (bobot {edge.weight ?? 1})</span>
+            </>
+          )}
         </div>
 
         <button
@@ -61,13 +80,27 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
           className="w-full text-left p-2 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500/50 transition-colors"
         >
           <div className="text-[10px] text-indigo-400 font-semibold uppercase">
-            Dikutip (Cited Reference) {targetNode ? `· Rank #${targetNode.rank}` : ''}
+            {directed ? 'Dikutip (Cited)' : 'Node B'}{' '}
+            {targetNode ? `· Rank #${targetNode.rank}` : ''}
           </div>
           <div className="font-medium text-slate-100 line-clamp-2 mt-0.5">
             {targetNode?.title ?? edge.target}
           </div>
           <div className="font-mono text-[10px] text-slate-400 truncate">{edge.target}</div>
         </button>
+
+        {edge.shared_items && edge.shared_items.length > 0 && (
+          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2 max-h-24 overflow-y-auto space-y-1">
+            <div className="text-[10px] font-semibold text-slate-400">
+              Item Bersama ({edge.shared_items.length}):
+            </div>
+            {edge.shared_items.map((item) => (
+              <div key={item} className="text-[10px] font-mono text-slate-300 truncate">
+                • {item}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -134,3 +134,19 @@ def test_api_crawl_stream_autosave_and_history_endpoints(tmp_path: Path) -> None
         del_resp = client.delete(f"/api/history/{history_id}")
         assert del_resp.status_code == 200
         assert client.get("/api/history").json() == []
+
+
+def test_spa_static_serving_for_multipage_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html><body>DOI-Graph SPA</body></html>", encoding="utf-8")
+    monkeypatch.setenv("DOI_GRAPH_STATIC_DIR", str(static_dir))
+
+    store = CrawlHistoryStore(tmp_path / "spa_test.db")
+    app = create_app(store=store)
+    with TestClient(app) as client:
+        for route in ("/", "/slr-fetcher", "/prisma-2020"):
+            r = client.get(route)
+            assert r.status_code == 200
+            assert "DOI-Graph SPA" in r.text
+        assert client.get("/api/does-not-exist").status_code == 404

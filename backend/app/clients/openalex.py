@@ -1,4 +1,4 @@
-"""OpenAlex API client for scholarly metadata, references, and citing works."""
+"""OpenAlex API client for scholarly metadata, references, citing works, and Boolean search."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from urllib.parse import quote
 import httpx
 
 from ..doi_utils import normalize_doi
-from ..models import PaperMetadataResult
+from ..models import AffiliationInfo, PaperMetadataResult
 from .base import PoliteRateLimiter, get_json_with_retry
 
 OPENALEX_BASE = "https://api.openalex.org"
@@ -23,6 +23,27 @@ def _extract_openalex_short_id(oa_url: str | None) -> str | None:
     return None
 
 
+def _reconstruct_abstract(inverted_index: dict[str, list[int]] | None) -> str | None:
+    """Reconstruct plain abstract text from OpenAlex abstract_inverted_index."""
+    if not inverted_index or not isinstance(inverted_index, dict):
+        return None
+    pos_to_word: dict[int, str] = {}
+    max_pos = -1
+    for word, positions in inverted_index.items():
+        if not isinstance(positions, list):
+            continue
+        for pos in positions:
+            if isinstance(pos, int) and pos >= 0:
+                pos_to_word[pos] = word
+                if pos > max_pos:
+                    max_pos = pos
+    if max_pos < 0:
+        return None
+    words = [pos_to_word[i] for i in range(max_pos + 1) if i in pos_to_word]
+    text = " ".join(words).strip()
+    return text or None
+
+
 def _parse_openalex_work(
     work: dict[str, Any], fallback_doi: str | None = None
 ) -> tuple[PaperMetadataResult | None, list[str]]:
@@ -32,11 +53,35 @@ def _parse_openalex_work(
 
     title = (work.get("title") or work.get("display_name") or "Untitled Paper").strip()
     authors: list[str] = []
+    affiliations: list[AffiliationInfo] = []
+    seen_aff: set[tuple[str | None, str | None, str | None]] = set()
+
     for authorship in work.get("authorships") or []:
         author_obj = authorship.get("author") or {}
         name = author_obj.get("display_name")
         if name:
             authors.append(str(name))
+        insts = authorship.get("institutions") or []
+        countries = authorship.get("countries") or []
+        if insts:
+            for inst in insts:
+                inst_name = inst.get("display_name")
+                country = inst.get("country_code") or (countries[0] if countries else None)
+                key = (str(name) if name else None, str(inst_name) if inst_name else None, str(country) if country else None)
+                if key not in seen_aff:
+                    seen_aff.add(key)
+                    affiliations.append(
+                        AffiliationInfo(
+                            name=key[0],
+                            institution=key[1],
+                            country=key[2],
+                        )
+                    )
+        elif name and countries:
+            key = (str(name), None, str(countries[0]))
+            if key not in seen_aff:
+                seen_aff.add(key)
+                affiliations.append(AffiliationInfo(name=key[0], country=key[2]))
 
     year = work.get("publication_year")
     if not isinstance(year, int):
@@ -58,6 +103,29 @@ def _parse_openalex_work(
         best_oa = work.get("best_oa_location") or {}
         oa_url = best_oa.get("pdf_url") or best_oa.get("landing_page_url")
 
+    abstract = _reconstruct_abstract(work.get("abstract_inverted_index"))
+
+    keywords: list[str] = []
+    seen_kw: set[str] = set()
+    for kw in work.get("keywords") or []:
+        val = kw.get("display_name") or kw.get("keyword")
+        if val:
+            s = str(val).strip()
+            if s and s.lower() not in seen_kw:
+                seen_kw.add(s.lower())
+                keywords.append(s)
+    if not keywords:
+        for concept in work.get("concepts") or []:
+            score = concept.get("score")
+            val = concept.get("display_name")
+            if val and (score is None or float(score) >= 0.3):
+                s = str(val).strip()
+                if s and s.lower() not in seen_kw:
+                    seen_kw.add(s.lower())
+                    keywords.append(s)
+            if len(keywords) >= 10:
+                break
+
     ref_oa_ids: list[str] = []
     for ref_url in work.get("referenced_works") or []:
         short_id = _extract_openalex_short_id(ref_url)
@@ -76,13 +144,16 @@ def _parse_openalex_work(
         is_oa=is_oa,
         oa_url=oa_url,
         source_api="openalex",
+        abstract=abstract,
+        keywords=keywords,
+        affiliations=affiliations,
         extra={"openalex_id": oa_id} if oa_id else {},
     )
     return meta, ref_oa_ids
 
 
 class OpenAlexClient:
-    """Async OpenAlex client with batched reference resolution."""
+    """Async OpenAlex client with batched reference resolution and Boolean search."""
 
     def __init__(
         self,
@@ -135,10 +206,77 @@ class OpenAlexClient:
 
         return meta
 
-    async def _resolve_oa_ids_to_dois(self, oa_ids: list[str]) -> list[str]:
-        """Batch resolve OpenAlex W-IDs to normalized DOIs (chunks of 50)."""
-        resolved: list[str] = []
-        seen: set[str] = set()
+    async def search_works(
+        self,
+        query: str,
+        *,
+        max_results: int = 100,
+        year_from: int | None = None,
+        year_to: int | None = None,
+    ) -> list[PaperMetadataResult]:
+        """Search OpenAlex works using a Boolean query string and optional year bounds."""
+        results: list[PaperMetadataResult] = []
+        ref_map: dict[str, list[str]] = {}
+        all_ref_ids: list[str] = []
+        seen_ref_ids: set[str] = set()
+
+        filters: list[str] = ["has_doi:true"]
+        if year_from is not None and year_to is not None:
+            filters.append(f"publication_year:{year_from}-{year_to}")
+        elif year_from is not None:
+            filters.append(f"from_publication_date:{year_from}-01-01")
+        elif year_to is not None:
+            filters.append(f"to_publication_date:{year_to}-12-31")
+
+        per_page = min(100, max_results)
+        page = 1
+        while len(results) < max_results:
+            params: dict[str, Any] = {
+                **self._base_params(),
+                "search": query,
+                "filter": ",".join(filters),
+                "per-page": min(per_page, max_results - len(results)),
+                "page": page,
+            }
+            status, data = await get_json_with_retry(
+                self.client, f"{OPENALEX_BASE}/works", limiter=self.limiter, params=params
+            )
+            if status != 200 or not isinstance(data, dict):
+                break
+            works = data.get("results") or []
+            if not works:
+                break
+
+            for work in works:
+                meta, ref_oa_ids = _parse_openalex_work(work)
+                if not meta:
+                    continue
+                limited_refs = ref_oa_ids[: self.max_refs]
+                ref_map[meta.doi] = limited_refs
+                for rid in limited_refs:
+                    if rid not in seen_ref_ids:
+                        seen_ref_ids.add(rid)
+                        all_ref_ids.append(rid)
+                results.append(meta)
+                if len(results) >= max_results:
+                    break
+
+            if len(works) < per_page:
+                break
+            page += 1
+
+        if all_ref_ids:
+            oa_to_doi = await self._resolve_oa_id_map(all_ref_ids[:1500])
+            for meta in results:
+                meta.reference_dois = [
+                    oa_to_doi[rid] for rid in ref_map.get(meta.doi, []) if rid in oa_to_doi
+                ]
+
+        return results
+
+    async def _resolve_oa_id_map(self, oa_ids: list[str]) -> dict[str, str]:
+        """Batch resolve OpenAlex W-IDs to {W_id: normalized_doi}."""
+        mapping: dict[str, str] = {}
         chunk_size = 50
         for i in range(0, len(oa_ids), chunk_size):
             chunk = oa_ids[i : i + chunk_size]
@@ -155,10 +293,22 @@ class OpenAlexClient:
             if status != 200 or not isinstance(data, dict):
                 continue
             for work in data.get("results") or []:
+                short_id = _extract_openalex_short_id(work.get("id"))
                 doi = normalize_doi(work.get("doi"))
-                if doi and doi not in seen:
-                    seen.add(doi)
-                    resolved.append(doi)
+                if short_id and doi:
+                    mapping[short_id] = doi
+        return mapping
+
+    async def _resolve_oa_ids_to_dois(self, oa_ids: list[str]) -> list[str]:
+        """Batch resolve OpenAlex W-IDs to normalized DOIs (chunks of 50)."""
+        mapping = await self._resolve_oa_id_map(oa_ids)
+        seen: set[str] = set()
+        resolved: list[str] = []
+        for oid in oa_ids:
+            doi = mapping.get(oid)
+            if doi and doi not in seen:
+                seen.add(doi)
+                resolved.append(doi)
         return resolved
 
     async def _fetch_citing_dois(self, oa_id: str, limit: int) -> list[str]:

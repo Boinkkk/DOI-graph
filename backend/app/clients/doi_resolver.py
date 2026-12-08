@@ -175,6 +175,12 @@ def _merge_metadata(primary: PaperMetadataResult, secondary: PaperMetadataResult
         primary.journal = secondary.journal
     if primary.citation_count == 0 and secondary.citation_count > 0:
         primary.citation_count = secondary.citation_count
+    if not primary.abstract and secondary.abstract:
+        primary.abstract = secondary.abstract
+    if not primary.keywords and secondary.keywords:
+        primary.keywords = secondary.keywords
+    if not primary.affiliations and secondary.affiliations:
+        primary.affiliations = secondary.affiliations
     if not primary.is_oa and secondary.is_oa:
         primary.is_oa = True
     if not primary.oa_url and secondary.oa_url:

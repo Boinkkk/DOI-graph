@@ -20,6 +20,8 @@ const CATEGORICAL_PALETTE = [
   '#60a5fa',
   '#facc15',
   '#fb923c',
+  '#4ade80',
+  '#e879f9',
 ];
 
 function hashString(str: string): number {
@@ -37,6 +39,11 @@ export function getNodeColor(
   yearRange: [number, number]
 ): string {
   switch (mode) {
+    case 'cluster': {
+      const cid = node.cluster_id;
+      if (!cid || cid <= 0) return '#64748b';
+      return CATEGORICAL_PALETTE[(cid - 1) % CATEGORICAL_PALETTE.length];
+    }
     case 'depth': {
       const idx = Math.min(Math.max(0, node.depth), DEPTH_PALETTE.length - 1);
       return DEPTH_PALETTE[idx];
@@ -50,12 +57,12 @@ export function getNodeColor(
       return CATEGORICAL_PALETTE[idx];
     }
     case 'year': {
-      if (!node.year) return '#475569';
+      const yr = node.avg_year ?? node.year;
+      if (!yr) return '#475569';
       const [minY, maxY] = yearRange;
       const span = Math.max(1, maxY - minY);
-      const t = Math.min(1, Math.max(0, (node.year - minY) / span));
-      // Interpolate from cool indigo (#6366f1) -> cyan (#06b6d4) -> bright emerald (#10b981) -> amber (#f59e0b)
-      const hue = 240 - t * 195; // 240 (blue) -> 45 (amber)
+      const t = Math.min(1, Math.max(0, (yr - minY) / span));
+      const hue = 240 - t * 195;
       return `hsl(${Math.round(hue)}, 82%, 58%)`;
     }
   }
@@ -69,15 +76,39 @@ export interface LegendEntry {
 export function buildColorLegend(
   nodes: PaperNode[],
   mode: ColorMode,
-  yearRange: [number, number]
+  yearRange: [number, number],
+  clusterNames: Record<string, string> = {}
 ): LegendEntry[] {
+  if (mode === 'cluster') {
+    const counts = new Map<number, number>();
+    for (const n of nodes) {
+      if (n.cluster_id) counts.set(n.cluster_id, (counts.get(n.cluster_id) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([cid, cnt]) => {
+        const custom = clusterNames[String(cid)] || `Klaster ${cid}`;
+        const label = custom.length > 22 ? `${custom.slice(0, 20)}… (${cnt})` : `${custom} (${cnt})`;
+        return {
+          label,
+          color: CATEGORICAL_PALETTE[(cid - 1) % CATEGORICAL_PALETTE.length],
+        };
+      });
+  }
+
   if (mode === 'depth') {
     const maxDepth = nodes.reduce((m, n) => Math.max(m, n.depth), 0);
     const items: LegendEntry[] = [];
     const cap = Math.min(maxDepth, DEPTH_PALETTE.length - 1);
     for (let d = 0; d <= cap; d++) {
       items.push({
-        label: d === 0 ? 'Depth 0 (Seed)' : d === DEPTH_PALETTE.length - 1 && maxDepth >= d ? `Depth ${d}+` : `Depth ${d}`,
+        label:
+          d === 0
+            ? 'Depth 0 (Seed)'
+            : d === DEPTH_PALETTE.length - 1 && maxDepth >= d
+              ? `Depth ${d}+`
+              : `Depth ${d}`,
         color: DEPTH_PALETTE[d],
       });
     }
@@ -101,7 +132,6 @@ export function buildColorLegend(
     ];
   }
 
-  // journal: top 6 journals by frequency
   const counts = new Map<string, number>();
   for (const n of nodes) {
     if (!n.journal) continue;

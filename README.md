@@ -1,44 +1,46 @@
-# DOI-Graph
+# DOI-Graph — Bibliometrik, SLR Fetcher & PRISMA 2020
 
-Aplikasi web full-stack untuk memetakan, menelusuri, dan memvisualisasikan jaringan relasi sitasi antar-paper ilmiah secara interaktif berbasis link DOI, lengkap dengan algoritma **PageRank** berarah (`damping = 0.85`), streaming **Server-Sent Events (SSE)**, penyimpanan otomatis **SQLite + `zlib`**, dan format portabel **Compact v2 `.json.gz`**.
+Aplikasi web full-stack terintegrasi dengan 3 halaman utama:
+1. **DOI-Graph (`/`)**: Penelusuran jaringan sitasi BFS real-time (SSE), 5 tipe jaringan bibliometrik (`Direct Citation`, `Co-citation`, `Bibliographic Coupling`, `Keyword Co-occurrence`, `Co-authorship`), PageRank berarah, deteksi klaster **Louvain** (`NetworkX`), Betweenness, Thresholding, Analisis Deskriptif, Laporan Naskah, serta ekspor `.json.gz`, `.gexf`, `.json` (VOSviewer), `.csv`, dan `.png`.
+2. **SLR Fetcher (`/slr-fetcher`)**: Adaptasi web dari `network_paper_graph/1_skrip_python` untuk pencarian multi-database (**OpenAlex**, **Scopus**, **Web of Science**, **ScienceDirect**), deduplikasi DOI & judul, pelengkapan abstrak otomatis, dan ekspor `hasil_rayyan.ris`, `hasil_gabungan.csv`, `abstrak_kosong.csv`, `log_pencarian.csv`.
+3. **PRISMA 2020 Flow Diagram (`/prisma-2020`)**: Adaptasi interaktif dari `network_paper_graph/2_template_PRISMA` (Bahasa Indonesia & English), sinkronisasi otomatis dari sesi aktif, serta ekspor PNG (3×) dan SVG.
 
-## Arsitektur
+## Deploy Cepat dengan Docker & Docker Compose
 
-- **Backend (`backend/`)**: Python **FastAPI**, `httpx.AsyncClient` (OpenAlex primary, Semantic Scholar & Crossref fallback, `doi.org` redirect/handle fallback), BFS asinkron dengan `visited` set, SSE real-time + cancellation, PageRank berarah, dan SQLite + `zlib` auto-save.
-- **Frontend (`frontend/`)**: React + TypeScript + Vite + Tailwind CSS + `react-force-graph-2d`, hover-only labels & tooltip detail, toolbar filter & pewarnaan, pagination 50 item/halaman pada Ranking & Paper Inspector, serta upload / drag & drop `.json` / `.json.gz` 100% client-side.
+```bash
+docker compose up -d --build
+```
 
-## Menjalankan Backend
+Aplikasi gabungan (backend FastAPI + frontend terkompilasi) berjalan di port **8083** (`http://localhost:8083`). Untuk mengubah port host sesuai urutan mahasiswa, ubah bagian `ports` di [docker-compose.yml](docker-compose.yml):
 
+```yaml
+ports:
+  - "8083:5000"
+```
+
+## Menjalankan Lokal Tanpa Docker
+
+### Backend
 ```bash
 cd backend
 python -m venv .venv
-# Windows:
 .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r ..\requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-### Menjalankan Unit Test Backend
-
-```bash
-cd backend
-.venv\Scripts\pytest.exe -v
-```
-
-## Menjalankan Frontend
-
+### Frontend
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-Frontend berjalan di `http://localhost:5173` dan mem-proxy `/api` ke `http://127.0.0.1:8000`.
-
-### Verifikasi Build & Test Frontend
-
+## Pengujian
 ```bash
-cd frontend
-npm test
-npm run build
+# Backend
+cd backend && .venv\Scripts\pytest.exe -v
+
+# Frontend
+cd frontend && npm test && npm run build
 ```

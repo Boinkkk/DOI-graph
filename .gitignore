@@ -39,6 +39,7 @@ pnpm-debug.log*
 
 # Exports / temporary artifacts
 *.json.gz
+*.pptx
 
 # OS & Editors
 .DS_Store

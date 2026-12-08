@@ -13,7 +13,7 @@ from .base import PoliteRateLimiter, get_json_with_retry
 
 S2_BASE = "https://api.semanticscholar.org/graph/v1/paper"
 S2_FIELDS = (
-    "externalIds,title,authors,year,venue,journal,citationCount,"
+    "externalIds,title,abstract,fieldsOfStudy,authors,year,venue,journal,citationCount,"
     "isOpenAccess,openAccessPdf,references.externalIds,citations.externalIds"
 )
 
@@ -64,6 +64,14 @@ class SemanticScholarClient:
         if journal:
             journal = str(journal).strip() or None
 
+        abstract = data.get("abstract")
+        if isinstance(abstract, str):
+            abstract = abstract.strip() or None
+        else:
+            abstract = None
+
+        keywords = [str(f).strip() for f in (data.get("fieldsOfStudy") or []) if str(f).strip()]
+
         citation_count = int(data.get("citationCount") or 0)
         is_oa = bool(data.get("isOpenAccess", False))
         oa_pdf = data.get("openAccessPdf") or {}
@@ -99,6 +107,8 @@ class SemanticScholarClient:
             is_oa=is_oa,
             oa_url=oa_url,
             source_api="semanticscholar",
+            abstract=abstract,
+            keywords=keywords,
             reference_dois=ref_dois,
             citation_dois=cite_dois,
         )

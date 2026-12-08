@@ -1,11 +1,20 @@
 import type {
+  CoAuthorshipLevel,
+  ConceptBlock,
   CrawlDirection,
   CrawlProgress,
+  DescriptiveStats,
   GraphEdge,
   GraphPayload,
   HistorySummary,
+  NetworkMode,
   PaperNode,
+  PrismaStats,
+  SensitivityStepResult,
+  SlrFetchResponse,
+  ThresholdConfig,
 } from '../types/graph';
+import { triggerDownload } from '../utils/compactCodec';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
@@ -129,6 +138,128 @@ export async function cancelCrawl(crawlId: string): Promise<void> {
   }).catch(() => undefined);
 }
 
+export async function searchCorpus(params: {
+  blocks: ConceptBlock[];
+  raw_query?: string;
+  max_results: number;
+  year_from?: number | null;
+  year_to?: number | null;
+  source: 'openalex' | 'crossref' | 'both';
+}): Promise<GraphPayload> {
+  const res = await fetch(`${API_BASE}/api/corpus/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text || 'Gagal menjalankan pencarian kueri Boolean.');
+  }
+  return (await res.json()) as GraphPayload;
+}
+
+export async function importCorpusFiles(
+  files: File[],
+  sourceHint = 'auto'
+): Promise<GraphPayload> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('source_hint', sourceHint);
+  const res = await fetch(`${API_BASE}/api/corpus/import`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text || 'Gagal mengimpor file bibliometrik.');
+  }
+  return (await res.json()) as GraphPayload;
+}
+
+export async function enrichCorpus(nodes: PaperNode[]): Promise<PaperNode[]> {
+  const res = await fetch(`${API_BASE}/api/corpus/enrich`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(nodes),
+  });
+  if (!res.ok) throw new Error('Gagal melengkapi metadata dari API terbuka.');
+  return (await res.json()) as PaperNode[];
+}
+
+export async function buildNetwork(params: {
+  corpus: PaperNode[];
+  direct_edges: GraphEdge[];
+  mode: NetworkMode;
+  coauthorship_level: CoAuthorshipLevel;
+  scope: 'all' | 'included_only';
+  thresholds: ThresholdConfig;
+  thesaurus: Record<string, string>;
+  cluster_names: Record<string, string>;
+  prisma?: PrismaStats | null;
+  seeds?: string[];
+}): Promise<GraphPayload> {
+  const res = await fetch(`${API_BASE}/api/network/build`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text || 'Gagal membangun jaringan bibliometrik.');
+  }
+  return (await res.json()) as GraphPayload;
+}
+
+export async function runSensitivityAnalysis(params: {
+  corpus: PaperNode[];
+  direct_edges: GraphEdge[];
+  mode: NetworkMode;
+  coauthorship_level: CoAuthorshipLevel;
+  scope: 'all' | 'included_only';
+  values: number[];
+  thesaurus: Record<string, string>;
+}): Promise<SensitivityStepResult[]> {
+  const res = await fetch(`${API_BASE}/api/network/sensitivity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error('Gagal menjalankan uji sensitivitas ambang.');
+  return (await res.json()) as SensitivityStepResult[];
+}
+
+export async function fetchDescriptiveStats(payload: GraphPayload): Promise<DescriptiveStats> {
+  const res = await fetch(`${API_BASE}/api/analytics/descriptive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Gagal menghitung statistik deskriptif.');
+  return (await res.json()) as DescriptiveStats;
+}
+
+export async function exportGexfFile(payload: GraphPayload): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/gexf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Gagal mengekspor GEXF.');
+  const blob = await res.blob();
+  triggerDownload(blob, `doi-graph-${new Date().toISOString().slice(0, 10)}.gexf`);
+}
+
+export async function exportVosviewerFile(payload: GraphPayload): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/vosviewer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Gagal mengekspor VOSviewer JSON.');
+  const blob = await res.blob();
+  triggerDownload(blob, `doi-graph-vosviewer-${new Date().toISOString().slice(0, 10)}.json`);
+}
+
 export async function fetchHistory(): Promise<HistorySummary[]> {
   const res = await fetch(`${API_BASE}/api/history`);
   if (!res.ok) throw new Error('Gagal memuat riwayat crawl.');
@@ -150,4 +281,31 @@ export async function deleteHistoryItem(id: string): Promise<void> {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error('Gagal menghapus riwayat.');
+}
+
+export async function runSlrFetch(params: {
+  sources: string[];
+  year_start: number;
+  year_end: number;
+  max_per_source: number;
+  email?: string;
+  scopus_api_key?: string;
+  scopus_insttoken?: string;
+  wos_api_key?: string;
+  scopus_query?: string;
+  wos_query?: string;
+  sciencedirect_queries?: { title: string; qs: string }[];
+  openalex_query?: string;
+  enrich_abstracts: boolean;
+}): Promise<SlrFetchResponse> {
+  const res = await fetch(`${API_BASE}/api/slr/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: '' }));
+    throw new Error(err.detail || `HTTP ${res.status} gagal menjalankan SLR Fetch.`);
+  }
+  return (await res.json()) as SlrFetchResponse;
 }

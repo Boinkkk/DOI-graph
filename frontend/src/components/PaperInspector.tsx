@@ -8,17 +8,20 @@ import {
   ChevronRight,
   ArrowUpRight,
   ArrowDownLeft,
+  Check,
 } from 'lucide-react';
-import type { GraphEdge, PaperNode } from '../types/graph';
+import type { GraphEdge, PaperNode, ScreeningStatus } from '../types/graph';
 import { doiToUrl } from '../utils/doi';
 
 interface PaperInspectorProps {
   node: PaperNode;
   allNodes: PaperNode[];
   edges: GraphEdge[];
+  clusterNames?: Record<string, string>;
   onClose: () => void;
   onSelectNode: (node: PaperNode) => void;
   onReseedAndCrawl: (doi: string) => void;
+  onUpdateScreeningStatus?: (doi: string, status: ScreeningStatus) => void;
 }
 
 const PAGE_SIZE = 50;
@@ -27,9 +30,11 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
   node,
   allNodes,
   edges,
+  clusterNames = {},
   onClose,
   onSelectNode,
   onReseedAndCrawl,
+  onUpdateScreeningStatus,
 }) => {
   const [tab, setTab] = useState<'references' | 'cited_by'>('references');
   const [refPage, setRefPage] = useState(1);
@@ -41,9 +46,6 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
     return m;
   }, [allNodes]);
 
-  // A -> B means A cites B.
-  // So References of `node` are targets B where edge.source === node.doi
-  // Cited By of `node` are sources A where edge.target === node.doi
   const { references, citedBy } = useMemo(() => {
     const refs: PaperNode[] = [];
     const cites: PaperNode[] = [];
@@ -75,16 +77,26 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
   const safePage = Math.min(activePage, totalPages);
   const pageItems = activeList.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  const isRealDoi = /^10\.\d{4,9}\//i.test(node.doi);
+  const clusterLabel = node.cluster_id
+    ? clusterNames[String(node.cluster_id)] || `Klaster ${node.cluster_id}`
+    : null;
+
   return (
     <aside className="w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 backdrop-blur flex flex-col h-full overflow-hidden z-20">
       <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-mono font-bold">
             Rank #{node.rank}
           </span>
           <span className="text-xs font-mono text-amber-300">
             {(node.pagerank * 100).toFixed(3)}%
           </span>
+          {clusterLabel && (
+            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] truncate max-w-[110px]">
+              {clusterLabel}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -95,7 +107,7 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
         </button>
       </div>
 
-      <div className="p-4 border-b border-slate-800 space-y-3 overflow-y-auto max-h-[52%] shrink-0">
+      <div className="p-4 border-b border-slate-800 space-y-3 overflow-y-auto max-h-[56%] shrink-0">
         <h3 className="text-sm font-semibold text-white leading-snug">{node.title}</h3>
 
         {node.authors.length > 0 && (
@@ -105,9 +117,9 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
           </p>
         )}
 
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-            Tahun: {node.year ?? '—'}
+            Tahun: {node.avg_year ?? node.year ?? '—'}
           </span>
           <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
             Depth: {node.depth}
@@ -119,7 +131,7 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
                 : 'bg-slate-800 text-slate-400'
             }`}
           >
-            {node.is_oa ? 'Open Access' : 'Closed / Non-OA'}
+            {node.is_oa ? 'Open Access' : 'Non-OA'}
           </span>
         </div>
 
@@ -129,57 +141,112 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
           </p>
         )}
 
-        <div className="grid grid-cols-3 gap-2 text-center bg-slate-950/80 border border-slate-800 rounded-lg p-2">
+        {node.abstract && (
+          <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/60 border border-slate-800/80 rounded-lg p-2 max-h-24 overflow-y-auto">
+            {node.abstract}
+          </p>
+        )}
+
+        {node.keywords && node.keywords.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {node.keywords.slice(0, 8).map((kw) => (
+              <span
+                key={kw}
+                className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-sky-300"
+              >
+                {kw}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-4 gap-1.5 text-center bg-slate-950/80 border border-slate-800 rounded-lg p-2">
           <div>
-            <div className="text-[10px] text-slate-500 uppercase">In-Degree</div>
-            <div className="text-sm font-mono font-semibold text-sky-300">{node.in_degree}</div>
+            <div className="text-[9px] text-slate-500 uppercase">In-Deg</div>
+            <div className="text-xs font-mono font-semibold text-sky-300">{node.in_degree}</div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-500 uppercase">Out-Degree</div>
-            <div className="text-sm font-mono font-semibold text-indigo-300">{node.out_degree}</div>
+            <div className="text-[9px] text-slate-500 uppercase">Out-Deg</div>
+            <div className="text-xs font-mono font-semibold text-indigo-300">{node.out_degree}</div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-500 uppercase">Global Cites</div>
-            <div className="text-sm font-mono font-semibold text-amber-300">
-              {node.citation_count}
+            <div className="text-[9px] text-slate-500 uppercase">W.Deg</div>
+            <div className="text-xs font-mono font-semibold text-emerald-300">
+              {(node.weighted_degree ?? 0).toFixed(1)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[9px] text-slate-500 uppercase">Between</div>
+            <div className="text-xs font-mono font-semibold text-amber-300">
+              {(node.betweenness ?? 0).toFixed(3)}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <a
-            href={doiToUrl(node.doi)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Buka DOI</span>
-          </a>
-          {node.oa_url && (
+        {onUpdateScreeningStatus && (node.node_type ?? 'paper') === 'paper' && (
+          <div className="flex gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onUpdateScreeningStatus(node.doi, 'included')}
+              className={`flex-1 inline-flex items-center justify-center gap-1 py-1 rounded border ${
+                node.screening_status === 'included'
+                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                  : 'bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+            >
+              <Check className="w-3 h-3" /> Inklusi
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateScreeningStatus(node.doi, 'excluded')}
+              className={`flex-1 inline-flex items-center justify-center gap-1 py-1 rounded border ${
+                node.screening_status === 'excluded'
+                  ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                  : 'bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+            >
+              <X className="w-3 h-3" /> Eksklusi
+            </button>
+          </div>
+        )}
+
+        {isRealDoi && (
+          <div className="flex flex-wrap gap-2">
             <a
-              href={node.oa_url}
+              href={doiToUrl(node.doi)}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-medium transition-colors"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium transition-colors"
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>PDF / OA</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Buka DOI</span>
             </a>
-          )}
-        </div>
+            {node.oa_url && (
+              <a
+                href={node.oa_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-medium transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>PDF / OA</span>
+              </a>
+            )}
+          </div>
+        )}
 
-        <button
-          type="button"
-          onClick={() => onReseedAndCrawl(node.doi)}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-xs font-semibold shadow-md transition-all"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Jadikan Seed & Crawl Ulang</span>
-        </button>
+        {isRealDoi && (
+          <button
+            type="button"
+            onClick={() => onReseedAndCrawl(node.doi)}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-xs font-semibold shadow-md transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Jadikan Seed & Crawl Ulang</span>
+          </button>
+        )}
       </div>
 
-      {/* Neighbor Tabs (References & Cited By, 50 items per page) */}
       <div className="grid grid-cols-2 border-b border-slate-800 bg-slate-950/60 p-1 gap-1 shrink-0">
         <button
           type="button"
@@ -206,7 +273,7 @@ export const PaperInspector: React.FC<PaperInspectorProps> = ({
       <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
         {pageItems.length === 0 ? (
           <div className="p-5 text-center text-xs text-slate-500">
-            Tidak ada paper pada daftar ini di graph saat ini.
+            Tidak ada node terhubung pada daftar ini.
           </div>
         ) : (
           pageItems.map((item) => (

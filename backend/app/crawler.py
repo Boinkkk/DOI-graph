@@ -9,6 +9,7 @@ from typing import Any
 
 from .clients.doi_resolver import DoiMetadataResolver
 from .doi_utils import parse_seed_dois
+from .metrics import compute_network_metrics
 from .models import (
     CrawlDirection,
     CrawlRequest,
@@ -17,8 +18,8 @@ from .models import (
     GraphStats,
     PaperMetadataResult,
     PaperNode,
+    PrismaStats,
 )
-from .pagerank import compute_pagerank_and_degrees
 
 
 class CitationCrawler:
@@ -160,6 +161,12 @@ class CitationCrawler:
                         depth=depth,
                         is_seed=(canonical_doi in seed_set or doi in seed_set),
                         source_api=meta.source_api,
+                        abstract=meta.abstract,
+                        keywords=meta.keywords,
+                        affiliations=meta.affiliations,
+                        reference_dois=meta.reference_dois,
+                        discovery_source="snowball",
+                        reference_completeness="complete" if meta.reference_dois else "missing",
                     )
                     nodes_by_doi[canonical_doi] = node
                     # Also alias if doi.org normalized differently
@@ -231,9 +238,12 @@ class CitationCrawler:
 
             current_frontier = next_frontier
 
-        # Finalize graph & compute PageRank
+        # Finalize graph & compute PageRank + Louvain clusters + network metrics
         node_list = list(nodes_by_doi.values())
-        compute_pagerank_and_degrees(node_list, emitted_edges, damping=0.85)
+        node_list, modularity, density, clusters = compute_network_metrics(
+            node_list, emitted_edges, directed=True, damping=0.85
+        )
+        missing_refs = sum(1 for n in node_list if not n.reference_dois)
 
         stats = GraphStats(
             total_nodes=len(node_list),
@@ -242,6 +252,22 @@ class CitationCrawler:
             direction=request.direction.value,
             seeds=seeds,
             cancelled=cancel.is_set(),
+            network_mode="direct_citation",
+            directed=True,
+            modularity=modularity,
+            density=density,
+            cluster_count=len(clusters),
+            clusters=clusters,
+            prisma=PrismaStats(
+                records_identified=len(node_list),
+                duplicates_removed=0,
+                records_screened=len(node_list),
+                records_excluded=0,
+                records_included=len(node_list),
+                snowball_added=len([n for n in node_list if not n.is_seed]),
+                missing_references_count=missing_refs,
+                sources=sorted({n.source_api for n in node_list}),
+            ),
         )
         payload = GraphPayload(nodes=node_list, edges=emitted_edges, stats=stats)
         yield ("complete", payload.model_dump())

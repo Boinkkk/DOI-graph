@@ -57,8 +57,7 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
 }) => {
   return (
     <div className="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-3 py-2 flex flex-wrap items-center gap-2 z-10 shrink-0">
-      {/* Search */}
-      <div className="relative min-w-[190px] flex-1 max-w-xs">
+      <div className="relative min-w-[175px] flex-1 max-w-xs">
         <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
         <input
           type="text"
@@ -69,7 +68,6 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
         />
       </div>
 
-      {/* Depth Range Filter */}
       <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs">
         <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
         <span className="text-slate-400 text-[11px]">Depth:</span>
@@ -98,7 +96,6 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
         />
       </div>
 
-      {/* Node Sizing */}
       <div className="flex items-center gap-1 bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs">
         <CircleDot className="w-3.5 h-3.5 text-sky-400" />
         <select
@@ -113,13 +110,18 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
           <option value="in_degree" className="bg-slate-900">
             Ukuran: Citation / In-Degree
           </option>
+          <option value="weighted_degree" className="bg-slate-900">
+            Ukuran: Weighted Degree
+          </option>
+          <option value="betweenness" className="bg-slate-900">
+            Ukuran: Betweenness (Jembatan)
+          </option>
           <option value="uniform" className="bg-slate-900">
             Ukuran: Seragam
           </option>
         </select>
       </div>
 
-      {/* Color Mode */}
       <div className="flex items-center gap-1 bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs">
         <Palette className="w-3.5 h-3.5 text-purple-400" />
         <select
@@ -130,6 +132,9 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
         >
           <option value="depth" className="bg-slate-900">
             Warna: Depth
+          </option>
+          <option value="cluster" className="bg-slate-900">
+            Warna: Klaster (Louvain)
           </option>
           <option value="year" className="bg-slate-900">
             Warna: Tahun Terbit
@@ -143,7 +148,6 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
         </select>
       </div>
 
-      {/* Center Graph Mode */}
       <div className="flex items-center gap-1 bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs">
         <Crosshair className="w-3.5 h-3.5 text-amber-400" />
         <select
@@ -161,7 +165,6 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
         </select>
       </div>
 
-      {/* Simulation & Camera controls */}
       <div className="flex items-center gap-1.5 ml-auto">
         <button
           type="button"
@@ -170,7 +173,11 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-200 border border-slate-700 transition-colors"
           title={isPaused ? 'Lanjutkan Simulasi' : 'Jeda Simulasi'}
         >
-          {isPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
+          {isPaused ? (
+            <Play className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Pause className="w-3.5 h-3.5 text-amber-400" />
+          )}
           <span className="hidden xl:inline">{isPaused ? 'Resume' : 'Jeda'}</span>
         </button>
 
@@ -191,7 +198,7 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
             disabled={!hasData}
             onClick={onExportJsonGz}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-emerald-300 border-r border-slate-700 transition-colors"
-            title="Export Compact v2 .json.gz (CompressionStream)"
+            title="Export Compact .json.gz"
           >
             <Download className="w-3.5 h-3.5" />
             <span>.json.gz</span>
@@ -201,7 +208,7 @@ export const GraphToolbar: React.FC<GraphToolbarProps> = ({
             disabled={!hasData}
             onClick={onExportJson}
             className="px-2 py-1.5 hover:bg-slate-700 disabled:opacity-40 text-xs text-slate-200 border-r border-slate-700 transition-colors"
-            title="Export Compact v2 .json"
+            title="Export Compact .json"
           >
             .json
           </button>

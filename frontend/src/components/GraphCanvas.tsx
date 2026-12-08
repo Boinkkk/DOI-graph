@@ -31,6 +31,8 @@ interface FGNode extends PaperNode {
 interface FGLink {
   source: string | FGNode;
   target: string | FGNode;
+  weight?: number;
+  shared_items?: string[];
 }
 
 export interface GraphCanvasHandle {
@@ -42,6 +44,8 @@ export interface GraphCanvasHandle {
 interface GraphCanvasProps {
   nodes: PaperNode[];
   edges: GraphEdge[];
+  directed?: boolean;
+  clusterNames?: Record<string, string>;
   searchQuery: string;
   depthRange: [number, number];
   nodeSizeMode: NodeSizeMode;
@@ -63,6 +67,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     {
       nodes,
       edges,
+      directed = true,
+      clusterNames = {},
       searchQuery,
       depthRange,
       nodeSizeMode,
@@ -90,7 +96,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     const [hoveredNode, setHoveredNode] = useState<FGNode | null>(null);
     const [isDraggingFile, setIsDraggingFile] = useState(false);
 
-    // Keep hot-path lookup values in refs so ForceGraph2D callbacks stay stable across hover/click
     const hoveredDoiRef = useRef<string | null>(null);
     const selectedDoiRef = useRef<string | null>(selectedDoi);
     const selectedEdgeRef = useRef<GraphEdge | null>(selectedEdge);
@@ -117,9 +122,10 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       let minY = Infinity;
       let maxY = -Infinity;
       for (const n of nodes) {
-        if (typeof n.year === 'number') {
-          if (n.year < minY) minY = n.year;
-          if (n.year > maxY) maxY = n.year;
+        const yr = n.avg_year ?? n.year;
+        if (typeof yr === 'number') {
+          if (yr < minY) minY = yr;
+          if (yr > maxY) maxY = yr;
         }
       }
       if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return [2000, 2025];
@@ -127,8 +133,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     }, [nodes]);
 
     const legend = useMemo(
-      () => buildColorLegend(nodes, colorMode, yearRange),
-      [nodes, colorMode, yearRange]
+      () => buildColorLegend(nodes, colorMode, yearRange, clusterNames),
+      [nodes, colorMode, yearRange, clusterNames]
     );
 
     const visibleNodeSet = useMemo(() => {
@@ -160,16 +166,25 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     const searchMatchSetRef = useRef<Set<string> | null>(searchMatchSet);
     searchMatchSetRef.current = searchMatchSet;
 
-    const maxPageRank = useMemo(
-      () => nodes.reduce((m, n) => Math.max(m, n.pagerank), 0) || 1,
-      [nodes]
-    );
-    const maxInDegree = useMemo(
-      () => nodes.reduce((m, n) => Math.max(m, n.in_degree), 0) || 1,
-      [nodes]
-    );
+    const maxMetrics = useMemo(() => {
+      let maxPr = 0;
+      let maxIn = 0;
+      let maxWd = 0;
+      let maxBw = 0;
+      for (const n of nodes) {
+        if (n.pagerank > maxPr) maxPr = n.pagerank;
+        if (n.in_degree > maxIn) maxIn = n.in_degree;
+        if ((n.weighted_degree ?? 0) > maxWd) maxWd = n.weighted_degree ?? 0;
+        if ((n.betweenness ?? 0) > maxBw) maxBw = n.betweenness ?? 0;
+      }
+      return {
+        maxPr: maxPr || 1,
+        maxIn: maxIn || 1,
+        maxWd: maxWd || 1,
+        maxBw: maxBw || 1,
+      };
+    }, [nodes]);
 
-    // Snapshot latest node coordinates before building updated graphData
     const snapshotPositions = useCallback(() => {
       for (const n of activeNodesRef.current) {
         if (typeof n.x === 'number' && typeof n.y === 'number') {
@@ -192,9 +207,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         const cached = positionCacheRef.current.get(n.doi);
         let radius = 6;
         if (nodeSizeMode === 'in_degree') {
-          radius = 4.5 + Math.sqrt(n.in_degree / maxInDegree) * 11;
+          radius = 4.5 + Math.sqrt(n.in_degree / maxMetrics.maxIn) * 11;
+        } else if (nodeSizeMode === 'weighted_degree') {
+          radius = 4.5 + Math.sqrt((n.weighted_degree ?? 0) / maxMetrics.maxWd) * 12;
+        } else if (nodeSizeMode === 'betweenness') {
+          radius = 4.5 + Math.sqrt((n.betweenness ?? 0) / maxMetrics.maxBw) * 13;
         } else if (nodeSizeMode === 'pagerank') {
-          radius = 4.5 + Math.sqrt(n.pagerank / maxPageRank) * 12;
+          radius = 4.5 + Math.sqrt(n.pagerank / maxMetrics.maxPr) * 12;
         }
 
         fgNodes.push({
@@ -212,7 +231,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       const fgLinks: FGLink[] = [];
       for (const e of edges) {
         if (visibleNodeSet.has(e.source) && visibleNodeSet.has(e.target)) {
-          fgLinks.push({ source: e.source, target: e.target });
+          fgLinks.push({
+            source: e.source,
+            target: e.target,
+            weight: e.weight ?? 1,
+            shared_items: e.shared_items,
+          });
         }
       }
 
@@ -223,8 +247,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       edges,
       visibleNodeSet,
       nodeSizeMode,
-      maxInDegree,
-      maxPageRank,
+      maxMetrics,
       colorMode,
       yearRange,
       snapshotPositions,
@@ -233,7 +256,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     const isLargeGraph =
       graphData.links.length > LOD_EDGE_THRESHOLD || graphData.nodes.length > LOD_NODE_THRESHOLD;
 
-    // O(N) scan instead of copying & sorting all nodes
     const centerTargetDoi = useMemo(() => {
       if (graphData.nodes.length === 0) return null;
       if (centerMode === 'top_pagerank') {
@@ -317,7 +339,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         const prevAlpha = ctx.globalAlpha;
         ctx.globalAlpha = isDimmed ? 0.16 : 0.96;
 
-        // Outer halo for seed, Rank #1, or selected node
         if (isSelected || isHovered || node.is_seed || node.rank === 1 || isCenterTarget) {
           ctx.beginPath();
           ctx.arc(x, y, r + 3 / Math.max(0.8, Math.sqrt(globalScale)), 0, 2 * Math.PI);
@@ -332,20 +353,17 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
           ctx.stroke();
         }
 
-        // Main node circle using precomputed color
         ctx.beginPath();
         ctx.arc(x, y, r, 0, 2 * Math.PI);
         ctx.fillStyle = node._color;
         ctx.fill();
 
-        // Skip crisp thin outline when zoomed far out on large graphs
         if (!isLargeGraph || globalScale > 0.75 || isHovered || isSelected) {
           ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
           ctx.lineWidth = 1 / Math.max(0.8, globalScale);
           ctx.stroke();
         }
 
-        // Label ONLY on hover
         if (isHovered) {
           ctx.save();
           const shortTitle =
@@ -418,20 +436,24 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       return 'rgba(148, 163, 184, 0.28)';
     }, []);
 
-    const getLinkWidth = useCallback((rawLink: object) => {
-      const link = rawLink as FGLink;
-      const src = typeof link.source === 'string' ? link.source : link.source.id;
-      const tgt = typeof link.target === 'string' ? link.target : link.target.id;
-      const selEdge = selectedEdgeRef.current;
-      if (selEdge && selEdge.source === src && selEdge.target === tgt) {
-        return 2.6;
-      }
-      const hovDoi = hoveredDoiRef.current;
-      if (hovDoi && (src === hovDoi || tgt === hovDoi)) {
-        return 1.8;
-      }
-      return 1;
-    }, []);
+    const getLinkWidth = useCallback(
+      (rawLink: object) => {
+        const link = rawLink as FGLink;
+        const src = typeof link.source === 'string' ? link.source : link.source.id;
+        const tgt = typeof link.target === 'string' ? link.target : link.target.id;
+        const baseW = directed ? 1 : Math.min(5.5, 0.8 + Math.sqrt(link.weight ?? 1) * 0.8);
+        const selEdge = selectedEdgeRef.current;
+        if (selEdge && selEdge.source === src && selEdge.target === tgt) {
+          return Math.max(2.6, baseW + 1.2);
+        }
+        const hovDoi = hoveredDoiRef.current;
+        if (hovDoi && (src === hovDoi || tgt === hovDoi)) {
+          return Math.max(1.8, baseW + 0.6);
+        }
+        return baseW;
+      },
+      [directed]
+    );
 
     const handleNodeHover = useCallback((raw: object | null) => {
       const node = (raw as FGNode | null) ?? null;
@@ -439,14 +461,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       setHoveredNode(node);
     }, []);
 
-    // Update tooltip position directly via DOM transform for zero React re-renders on mousemove
     const handleMouseMove = useCallback(
       (e: React.MouseEvent<HTMLDivElement>) => {
         const container = containerRef.current;
         if (!container) return;
         const rect = container.getBoundingClientRect();
         const x = Math.min(e.clientX - rect.left + 16, Math.max(12, dimensions.width - 336));
-        const y = Math.min(e.clientY - rect.top + 16, Math.max(12, dimensions.height - 200));
+        const y = Math.min(e.clientY - rect.top + 16, Math.max(12, dimensions.height - 220));
         lastMouseRef.current = { x, y };
         const tooltip = tooltipRef.current;
         if (tooltip && hoveredDoiRef.current) {
@@ -493,13 +514,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
               <GitFork className="w-8 h-8 text-sky-400" />
             </div>
             <h2 className="text-lg font-semibold text-slate-200">
-              Visualisasi Jaringan Sitasi DOI
+              Visualisasi Jaringan Bibliometrik & Sitasi DOI
             </h2>
             <p className="text-sm text-slate-400 max-w-md mt-2 leading-relaxed">
-              Masukkan satu atau beberapa DOI di panel kiri untuk memulai crawl BFS, atau{' '}
+              Mulai dengan <strong>DOI Snowball</strong>, <strong>Kueri Boolean</strong>, atau{' '}
+              <strong>Import Scopus / WoS / RIS</strong> di panel kiri, atau{' '}
               <strong className="text-sky-300">drag & drop</strong> file{' '}
-              <code>.json</code> / <code>.json.gz</code> ke area ini untuk memuat graph secara
-              instan.
+              <code>.json</code> / <code>.json.gz</code> ke area ini.
             </p>
           </div>
         ) : (
@@ -514,9 +535,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
             nodePointerAreaPaint={nodePointerAreaPaint}
             linkColor={getLinkColor}
             linkWidth={getLinkWidth}
-            linkDirectionalArrowLength={isLargeGraph ? 0 : 4.5}
+            linkDirectionalArrowLength={directed && !isLargeGraph ? 4.5 : 0}
             linkDirectionalArrowRelPos={1}
-            linkCurvature={isLargeGraph ? 0 : 0.08}
+            linkCurvature={directed && !isLargeGraph ? 0.08 : 0}
             cooldownTicks={isPaused ? 0 : isLargeGraph ? 100 : 160}
             d3AlphaDecay={isLargeGraph ? 0.045 : 0.025}
             d3VelocityDecay={isLargeGraph ? 0.38 : 0.32}
@@ -532,7 +553,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
               const src = typeof link.source === 'string' ? link.source : link.source.id;
               const tgt = typeof link.target === 'string' ? link.target : link.target.id;
               onSelectNode(null);
-              onSelectEdge({ source: src, target: tgt });
+              onSelectEdge({
+                source: src,
+                target: tgt,
+                weight: link.weight,
+                shared_items: link.shared_items,
+              });
             }}
             onBackgroundClick={() => {
               onSelectNode(null);
@@ -541,7 +567,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
           />
         )}
 
-        {/* Rich Hover Tooltip Card (positioned via GPU transform without React re-render) */}
         {hoveredNode && (
           <div
             ref={tooltipRef}
@@ -551,9 +576,16 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
             }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono font-bold">
-                Rank #{hoveredNode.rank}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono font-bold">
+                  Rank #{hoveredNode.rank}
+                </span>
+                {hoveredNode.cluster_id ? (
+                  <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono text-[10px]">
+                    K#{hoveredNode.cluster_id}
+                  </span>
+                ) : null}
+              </div>
               <span className="font-mono text-amber-300 font-semibold">
                 PageRank {(hoveredNode.pagerank * 100).toFixed(3)}%
               </span>
@@ -565,21 +597,20 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
             <p className="font-mono text-[11px] text-sky-400 truncate">{hoveredNode.doi}</p>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 pt-1 border-t border-slate-800">
-              <span>Tahun: {hoveredNode.year ?? '—'}</span>
+              <span>Tahun: {hoveredNode.avg_year ?? hoveredNode.year ?? '—'}</span>
               <span className="truncate max-w-[180px]">
                 Jurnal: {hoveredNode.journal ?? '—'}
               </span>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pt-0.5">
-              <span>In-Degree: {hoveredNode.in_degree}</span>
-              <span>Out-Degree: {hoveredNode.out_degree}</span>
-              <span>Depth: {hoveredNode.depth}</span>
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-0.5">
+              <span>In:{hoveredNode.in_degree} Out:{hoveredNode.out_degree}</span>
+              <span>W.Deg:{(hoveredNode.weighted_degree ?? 0).toFixed(1)}</span>
+              <span>Btw:{(hoveredNode.betweenness ?? 0).toFixed(3)}</span>
             </div>
           </div>
         )}
 
-        {/* Color Legend Overlay */}
         {nodes.length > 0 && legend.length > 0 && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-lg bg-slate-900/85 backdrop-blur border border-slate-800 px-3 py-2 text-[11px] space-y-1 max-w-xs">
             <div className="font-semibold text-slate-300 uppercase tracking-wider text-[10px]">
@@ -599,7 +630,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
           </div>
         )}
 
-        {/* Adaptive LOD indicator for large graphs */}
         {isLargeGraph && (
           <div
             className="pointer-events-none absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-slate-900/85 backdrop-blur border border-emerald-500/30 px-2.5 py-1 text-[11px] text-emerald-300"
@@ -610,7 +640,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
           </div>
         )}
 
-        {/* Drag & Drop Overlay */}
         {isDraggingFile && (
           <div className="absolute inset-0 z-40 bg-sky-950/80 backdrop-blur-sm border-2 border-dashed border-sky-400 flex flex-col items-center justify-center text-center p-6">
             <UploadCloud className="w-12 h-12 text-sky-300 mb-3 animate-bounce" />
